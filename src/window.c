@@ -41,7 +41,27 @@
     #include "vk_renderer.h"
 #endif
 
+struct frame;
+
+/**
+ * @brief Commits frames to KMS on its own thread.
+ *
+ * A blocking commit waits for the GPU and then for the vblank. Doing that on
+ * the raster thread means CPU and GPU work of a frame have to fit into one
+ * vblank interval back to back. Here the raster thread only waits for the
+ * previous frame, so it can work on the next one while the GPU draws this one.
+ * There's at most one frame in flight.
+ */
+struct presenter {
+    pthread_t thread;
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
+    struct frame *pending;
+    bool running, busy, stop;
+};
+
 struct window {
+    struct presenter presenter;
     pthread_mutex_t lock;
     refcount_t n_refs;
 
@@ -874,6 +894,8 @@ static int select_mode(
     return 0;
 }
 
+static void presenter_start(struct presenter *p);
+static void presenter_stop(struct presenter *p);
 static int kms_window_push_composition(struct window *window, struct fl_layer_composition *composition);
 static struct render_surface *kms_window_get_render_surface(struct window *window, struct vec2i size);
 
@@ -1023,6 +1045,7 @@ MUST_CHECK struct window *kms_window_new(
         window->vk_renderer = NULL;
     }
     window->push_composition = kms_window_push_composition;
+    presenter_start(&window->presenter);
     window->get_render_surface = kms_window_get_render_surface;
 #ifdef HAVE_EGL_GLES2
     window->has_egl_surface = kms_window_has_egl_surface;
@@ -1038,6 +1061,8 @@ fail_free_window:
 }
 
 void kms_window_deinit(struct window *window) {
+    presenter_stop(&window->presenter);
+
     /// TODO: Do we really need to do this?
     /*
     struct kms_req_builder *builder;
@@ -1090,6 +1115,7 @@ struct frame {
     struct tracer *tracer;
     struct kms_req *req;
     bool unset_should_apply_mode_on_commit;
+    struct presenter *presenter;
 };
 
 UNUSED static void on_scanout(struct drmdev *drmdev, uint64_t vblank_ns, void *userdata) {
@@ -1101,7 +1127,7 @@ UNUSED static void on_scanout(struct drmdev *drmdev, uint64_t vblank_ns, void *u
     /// TODO: What should we do here?
 }
 
-static void on_present_frame(void *userdata) {
+static void commit_frame(void *userdata) {
     struct frame *frame;
     int ok;
 
@@ -1120,6 +1146,83 @@ static void on_present_frame(void *userdata) {
     tracer_unref(frame->tracer);
     kms_req_unref(frame->req);
     free(frame);
+}
+
+static void *presenter_main(void *userdata) {
+    struct presenter *p = userdata;
+
+    pthread_mutex_lock(&p->mutex);
+    while (true) {
+        while (p->pending == NULL && !p->stop) {
+            pthread_cond_wait(&p->cond, &p->mutex);
+        }
+        if (p->pending == NULL) {
+            break;
+        }
+
+        struct frame *frame = p->pending;
+        p->pending = NULL;
+        p->busy = true;
+        pthread_mutex_unlock(&p->mutex);
+
+        commit_frame(frame);
+
+        pthread_mutex_lock(&p->mutex);
+        p->busy = false;
+        pthread_cond_broadcast(&p->cond);
+    }
+    pthread_mutex_unlock(&p->mutex);
+    return NULL;
+}
+
+/// Waits until the last frame given to the presenter is on screen.
+static void presenter_wait_idle(struct presenter *p) {
+    if (!p->running) {
+        return;
+    }
+    pthread_mutex_lock(&p->mutex);
+    while (p->pending != NULL || p->busy) {
+        pthread_cond_wait(&p->cond, &p->mutex);
+    }
+    pthread_mutex_unlock(&p->mutex);
+}
+
+static void presenter_start(struct presenter *p) {
+    memset(p, 0, sizeof *p);
+    pthread_mutex_init(&p->mutex, NULL);
+    pthread_cond_init(&p->cond, NULL);
+    p->running = pthread_create(&p->thread, NULL, presenter_main, p) == 0;
+    if (!p->running) {
+        LOG_ERROR("Couldn't start the presenter thread, presenting on the raster thread.\n");
+    }
+}
+
+static void presenter_stop(struct presenter *p) {
+    if (p->running) {
+        pthread_mutex_lock(&p->mutex);
+        p->stop = true;
+        pthread_cond_broadcast(&p->cond);
+        pthread_mutex_unlock(&p->mutex);
+        pthread_join(p->thread, NULL);
+        p->running = false;
+    }
+    pthread_cond_destroy(&p->cond);
+    pthread_mutex_destroy(&p->mutex);
+}
+
+static void on_present_frame(void *userdata) {
+    struct frame *frame = userdata;
+    struct presenter *p = frame->presenter;
+
+    if (!p->running) {
+        commit_frame(frame);
+        return;
+    }
+    // kms_window_push_composition_locked waited for the previous frame.
+    pthread_mutex_lock(&p->mutex);
+    p->pending = frame;
+    pthread_cond_broadcast(&p->cond);
+    pthread_mutex_unlock(&p->mutex);
 }
 
 static void on_cancel_frame(void *userdata) {
@@ -1156,6 +1259,10 @@ static int kms_window_push_composition_locked(struct window *window, struct fl_l
     //         return ok;
     //     }
     // }
+
+    // The previous frame has to be on screen before building this one: KMS
+    // takes one commit per vblank, and the builder reads the planes' state.
+    presenter_wait_idle(&window->presenter);
 
     /// TODO: If we don't have new revisions, we don't need to scanout anything.
     fl_layer_composition_swap_ptrs(&window->composition, composition);
@@ -1247,6 +1354,7 @@ static int kms_window_push_composition_locked(struct window *window, struct fl_l
     }
 
     frame->req = req;
+    frame->presenter = &window->presenter;
     frame->tracer = tracer_ref(window->tracer);
     frame->unset_should_apply_mode_on_commit = window->kms.should_apply_mode;
 

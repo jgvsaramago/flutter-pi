@@ -13,6 +13,7 @@ on top. One commit per change, each explaining why:
 | platformchannel: fix quotes in strings sent to Dart | the JSON encoder wrote `"` as `\t` | page titles and JSON-in-strings arrived garbled |
 | wpe webview: fix a crash when closing a page that's drawing | the texture is freed only after WebKit stops delivering frames | closing the browser during a video segfaulted the app |
 | wpe webview: fix a double free when closing a page | WebKit owns the view backend (destroy notify); dispose no longer destroys it again | closing the browser segfaulted the app a few seconds later |
+| window: commit frames on their own thread | the raster thread waits only for the previous frame, not for its own to reach the screen | on a Raspberry Pi 4 at 1080p, scrolling was stuck at 30 fps; now 60 |
 
 ## Build
 
