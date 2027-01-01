@@ -14,6 +14,9 @@ on top. One commit per change, each explaining why:
 | wpe webview: fix a crash when closing a page that's drawing | the texture is freed only after WebKit stops delivering frames | closing the browser during a video segfaulted the app |
 | wpe webview: fix a double free when closing a page | WebKit owns the view backend (destroy notify); dispose no longer destroys it again | closing the browser segfaulted the app a few seconds later |
 | window: commit frames on their own thread | the raster thread waits only for the previous frame, not for its own to reach the screen | on a Raspberry Pi 4 at 1080p, scrolling was stuck at 30 fps; now 60 |
+| Wait for a display at start | looks for a connected display for up to 30 s before giving up | at boot a screen can be late, and the kiosk failed and restarted |
+| Turn the display signal off and on | `setSignal` on the `bytehomedash/display` channel (`drmdev_set_display_power`); frames are dropped while it's off | with nobody in the room the panel can sleep and use less |
+| Draw smaller than the display | `--render-scale 0.75` draws at that share of the mode and the display controller scales it up | a Raspberry Pi Zero 2 W's GPU is too slow for 1080p |
 
 ## Build
 
@@ -23,6 +26,10 @@ cd flutter-pi && mkdir build && cd build
 cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_WPE_WEBVIEW_PLUGIN=ON ..
 make -j"$(nproc)"
 ```
+
+A screen that only shows one room needs neither the web view nor video:
+`-DBUILD_WPE_WEBVIEW_PLUGIN=OFF -DBUILD_GSTREAMER_VIDEO_PLAYER_PLUGIN=OFF
+-DBUILD_GSTREAMER_AUDIO_PLAYER_PLUGIN=OFF`.
 
 ByteHomeDash's `device/setup.sh` does this and installs the binary to
 `/usr/local/bin/flutter-pi`.
