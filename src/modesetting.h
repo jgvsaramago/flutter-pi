@@ -823,6 +823,13 @@ int kms_req_builder_set_connector(struct kms_req_builder *builder, uint32_t conn
 bool kms_req_builder_prefer_next_layer_opaque(struct kms_req_builder *builder);
 
 /**
+ * @brief Scales where the layers pushed from now on go on the display, e.g.
+ * 1.5 when a 1280x720 frame is to fill a 1920x1080 mode. The display
+ * controller does the scaling. 1 by default.
+ */
+void kms_req_builder_set_layer_scale(struct kms_req_builder *builder, double scale_x, double scale_y);
+
+/**
  * @brief Adds a new framebuffer (display) layer on top of the last layer.
  *
  * If this is the first layer, the framebuffer should cover the entire screen

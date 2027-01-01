@@ -51,6 +51,7 @@ DECLARE_REF_OPS(window)
  * @param forced_pixel_format
  * @param drmdev
  * @param desired_videomode
+ * @param render_scale The size of the frames, as a share of the videomode's (1: the same). The display controller scales them up.
  * @return struct window* The new KMS window.
  */
 struct window *kms_window_new(
@@ -66,7 +67,8 @@ struct window *kms_window_new(
     bool has_explicit_pixel_ratio, double pixel_ratio,
     bool has_forced_pixel_format, enum pixfmt forced_pixel_format,
     struct drmdev *drmdev,
-    const char *desired_videomode
+    const char *desired_videomode,
+    double render_scale
     // clang-format on
 );
 

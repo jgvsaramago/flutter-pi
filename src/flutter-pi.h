@@ -142,6 +142,9 @@ struct flutterpi_cmdline_args {
 
     char *desired_videomode;
 
+    /// The size of the frames, as a share of the videomode's.
+    double render_scale;
+
     bool dummy_display;
     struct vec2i dummy_display_size;
 

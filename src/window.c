@@ -10,6 +10,7 @@
 #define _GNU_SOURCE
 #include "window.h"
 
+#include <math.h>
 #include <errno.h>
 #include <stdlib.h>
 
@@ -927,7 +928,8 @@ MUST_CHECK struct window *kms_window_new(
     bool has_explicit_pixel_ratio, double pixel_ratio,
     bool has_forced_pixel_format, enum pixfmt forced_pixel_format,
     struct drmdev *drmdev,
-    const char *desired_videomode
+    const char *desired_videomode,
+    double render_scale
     // clang-format on
 ) {
     struct window *window;
@@ -990,7 +992,7 @@ MUST_CHECK struct window *kms_window_new(
         scheduler,
         has_rotation, rotation,
         has_orientation, orientation,
-        selected_mode->hdisplay, selected_mode->vdisplay,
+        (int) lround(selected_mode->hdisplay * render_scale), (int) lround(selected_mode->vdisplay * render_scale),
         has_dimensions, width_mm, height_mm,
         has_explicit_pixel_ratio, pixel_ratio,
         mode_get_vrefresh(selected_mode),
@@ -1272,6 +1274,11 @@ static int kms_window_push_composition_locked(struct window *window, struct fl_l
         ok = ENOMEM;
         goto fail_unref_builder;
     }
+    kms_req_builder_set_layer_scale(
+        builder,
+        window->kms.mode->hdisplay / window->display_size.x,
+        window->kms.mode->vdisplay / window->display_size.y
+    );
 
     // We only set the mode once, at the first atomic request.
     if (window->kms.should_apply_mode) {
@@ -1490,7 +1497,7 @@ static struct render_surface *kms_window_get_render_surface_internal(struct wind
         // Flutter wants a render surface, but hasn't told us the backing store dimensions yet.
         // Just make a good guess about the dimensions.
         LOG_DEBUG("Flutter requested render surface before supplying surface dimensions.\n");
-        size = VEC2I(window->kms.mode->hdisplay, window->kms.mode->vdisplay);
+        size = vec2f_round_to_integer(window->display_size);
     }
 
     enum pixfmt pixel_format;

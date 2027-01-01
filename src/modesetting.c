@@ -1,5 +1,6 @@
 #include "modesetting.h"
 
+#include <math.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stdatomic.h>
@@ -82,6 +83,9 @@ struct kms_req_builder {
     bool unset_mode;
     bool has_mode;
     drmModeModeInfo mode;
+
+    /// What the layers' dst rects are scaled by to get to display pixels.
+    double scale_x, scale_y;
 };
 
 COMPILE_ASSERT(BITSET_SIZE(((struct kms_req_builder *) 0)->available_planes) == 128);
@@ -2322,6 +2326,8 @@ struct kms_req_builder *drmdev_create_request_builder(struct drmdev *drmdev, uin
     builder->crtc = crtc;
     builder->req = req;
     builder->next_zpos = min_zpos;
+    builder->scale_x = 1.0;
+    builder->scale_y = 1.0;
     builder->n_layers = 0;
     builder->has_mode = false;
     builder->unset_mode = false;
@@ -2400,6 +2406,30 @@ int kms_req_builder_set_connector(struct kms_req_builder *builder, uint32_t conn
     return 0;
 }
 
+void kms_req_builder_set_layer_scale(struct kms_req_builder *builder, double scale_x, double scale_y) {
+    ASSERT_NOT_NULL(builder);
+    assert(scale_x > 0 && scale_y > 0);
+    builder->scale_x = scale_x;
+    builder->scale_y = scale_y;
+}
+
+/// Both edges are rounded, so neighbouring layers stay neighbours and one that
+/// covers the whole frame covers the whole display.
+static struct kms_fb_layer scale_layer(const struct kms_req_builder *builder, const struct kms_fb_layer *layer) {
+    struct kms_fb_layer scaled = *layer;
+    int32_t right = (int32_t) lround((layer->dst_x + (double) layer->dst_w) * builder->scale_x);
+    int32_t bottom = (int32_t) lround((layer->dst_y + (double) layer->dst_h) * builder->scale_y);
+
+    scaled.dst_x = (int32_t) lround(layer->dst_x * builder->scale_x);
+    scaled.dst_y = (int32_t) lround(layer->dst_y * builder->scale_y);
+    // Cursor planes often can't scale: only the cursor's place changes.
+    if (!layer->prefer_cursor) {
+        scaled.dst_w = (uint32_t) (right - scaled.dst_x);
+        scaled.dst_h = (uint32_t) (bottom - scaled.dst_y);
+    }
+    return scaled;
+}
+
 int kms_req_builder_push_fb_layer(
     struct kms_req_builder *builder,
     const struct kms_fb_layer *layer,
@@ -2418,6 +2448,9 @@ int kms_req_builder_push_fb_layer(
     ASSERT_NOT_NULL(layer);
     ASSERT_NOT_NULL(release_callback);
     ASSERT_EQUALS_MSG(deferred_release_callback, NULL, "deferred release callbacks are not supported right now.");
+
+    struct kms_fb_layer scaled = scale_layer(builder, layer);
+    layer = &scaled;
 
     if (builder->use_legacy && builder->supports_atomic && builder->n_layers > 1) {
         // if we already have a first layer and we should use legacy modesetting even though the kernel driver

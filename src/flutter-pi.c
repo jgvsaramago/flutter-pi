@@ -140,6 +140,10 @@ OPTIONS:\n\
                              If no hz value is given, the highest possible refreshrate\n\
                              will be used.\n\
 \n\
+  --render-scale <scale>     Draw at this share of the videomode's size (0.25 - 1)\n\
+                             and have the display controller scale it up, for\n\
+                             GPUs too slow for the whole resolution.\n\
+\n\
   --dummy-display            Simulate a display. Useful for running apps\n\
                              without a display attached.\n\
   --dummy-display-size \"width,height\" The width & height of the dummy display\n\
@@ -1884,6 +1888,7 @@ bool flutterpi_parse_cmdline_args(int argc, char **argv, struct flutterpi_cmdlin
         { "pixelformat", required_argument, NULL, 'p' },
         { "vulkan", no_argument, &vulkan_int, true },
         { "videomode", required_argument, NULL, 'v' },
+        { "render-scale", required_argument, NULL, 'S' },
         { "dummy-display", no_argument, &dummy_display_int, 1 },
         { "dummy-display-size", required_argument, NULL, 's' },
         { "drm-fd", required_argument, NULL, 'f' },
@@ -1902,6 +1907,7 @@ bool flutterpi_parse_cmdline_args(int argc, char **argv, struct flutterpi_cmdlin
     result_out->engine_argc = 0;
     result_out->engine_argv = NULL;
     result_out->drm_fd = -1;
+    result_out->render_scale = 1.0;
 
     finished_parsing_options = false;
     while (!finished_parsing_options) {
@@ -2015,6 +2021,19 @@ valid_format:
 
                 result_out->desired_videomode = vmode_dup;
                 break;
+
+            case 'S': {
+                char *end;
+
+                errno = 0;
+                result_out->render_scale = strtod(optarg, &end);
+                // Written so NaN is refused too.
+                if (errno != 0 || end == optarg || *end != '\0' || !(result_out->render_scale >= 0.25 && result_out->render_scale <= 1.0)) {
+                    LOG_ERROR("ERROR: Invalid argument for --render-scale passed. Expected a number from 0.25 to 1.\n");
+                    return false;
+                }
+                break;
+            }
 
             case 's':;  // --dummy-display-size
                 ok = parse_vec2i(optarg, &result_out->dummy_display_size);
@@ -2602,7 +2621,8 @@ struct flutterpi *flutterpi_new_from_args(int argc, char **argv) {
             cmd_args.has_pixel_ratio, cmd_args.pixel_ratio,
             cmd_args.has_pixel_format, cmd_args.pixel_format,
             drmdev,
-            desired_videomode
+            desired_videomode,
+            cmd_args.render_scale
             // clang-format on
         );
         if (window == NULL) {
