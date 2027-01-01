@@ -2488,7 +2488,15 @@ struct flutterpi *flutterpi_new_from_args(int argc, char **argv) {
             drmdev = drmdev_new_from_interface_fd(cmd_args.drm_fd, NULL, &drmdev_interface, libseat);
         }
         else{
-            drmdev = find_drmdev(libseat);
+            // At boot the display may still be starting, or drop for a moment
+            // at the first mode set: keep looking, for 30 s.
+            for (int tries = 0; tries < 60; tries++) {
+                drmdev = find_drmdev(libseat);
+                if (drmdev != NULL) {
+                    break;
+                }
+                usleep(500 * 1000);
+            }
         }
         if (drmdev == NULL) {
             goto fail_destroy_locales;
