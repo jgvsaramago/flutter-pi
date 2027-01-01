@@ -709,6 +709,12 @@ int drmdev_rm_fb_locked(struct drmdev *drmdev, uint32_t fb_id);
 
 int drmdev_rm_fb(struct drmdev *drmdev, uint32_t fb_id);
 
+/**
+ * @brief Cuts the signal to the connected display, so it can go to sleep, or
+ * brings it back. Frames committed meanwhile are dropped.
+ */
+int drmdev_set_display_power(struct drmdev *drmdev, bool on);
+
 int drmdev_get_last_vblank(struct drmdev *drmdev, uint32_t crtc_id, uint64_t *last_vblank_ns_out);
 
 bool drmdev_can_modeset(struct drmdev *drmdev);

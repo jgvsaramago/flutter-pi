@@ -128,6 +128,9 @@ struct drmdev {
     void *userdata;
 
     struct list_head fbs;
+
+    /// See drmdev_set_display_power.
+    bool display_off;
 };
 
 static bool is_drm_master(int fd) {
@@ -2750,6 +2753,42 @@ UNUSED void kms_req_swap_ptrs(struct kms_req **oldp, struct kms_req *new) {
     return kms_req_builder_swap_ptrs((struct kms_req_builder **) oldp, (struct kms_req_builder *) new);
 }
 
+int drmdev_set_display_power(struct drmdev *drmdev, bool on) {
+    struct drm_connector *connector;
+    int ok, result;
+
+    ASSERT_NOT_NULL(drmdev);
+
+    drmdev_lock(drmdev);
+
+    if (drmdev->display_off == !on) {
+        drmdev_unlock(drmdev);
+        return 0;
+    }
+
+    // The kernel keeps the mode and the planes of a display that's off this way.
+    result = ENODEV;
+    for_each_connector_in_drmdev(drmdev, connector) {
+        if (connector->committed_state.crtc_id == 0 || connector->ids.dpms == DRM_ID_NONE) {
+            continue;
+        }
+        ok = drmModeConnectorSetProperty(drmdev->master_fd, connector->id, connector->ids.dpms, on ? DRM_MODE_DPMS_ON : DRM_MODE_DPMS_OFF);
+        if (ok != 0) {
+            result = errno;
+            LOG_ERROR("Could not turn the display signal %s. drmModeConnectorSetProperty: %s\n", on ? "on" : "off", strerror(result));
+            break;
+        }
+        result = 0;
+    }
+
+    if (result == 0) {
+        drmdev->display_off = !on;
+    }
+
+    drmdev_unlock(drmdev);
+    return result;
+}
+
 static bool drm_plane_is_active(struct drm_plane *plane) {
     return plane->committed_state.fb_id != 0 && plane->committed_state.crtc_id != 0;
 }
@@ -2782,6 +2821,13 @@ kms_req_commit_common(struct kms_req *req, bool blocking, kms_scanout_cb_t scano
         LOG_ERROR("Commit requested, but drmdev is paused right now.\n");
         ok = EBUSY;
         goto fail_unlock;
+    }
+
+    // Without an output signal there's no page flip to wait for: the frame is
+    // dropped, and the one on screen before stays.
+    if (builder->drmdev->display_off) {
+        drmdev_unlock(builder->drmdev);
+        return 0;
     }
 
     // only change the mode if the new mode differs from the old one

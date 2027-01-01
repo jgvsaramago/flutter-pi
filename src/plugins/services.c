@@ -2,12 +2,15 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <string.h>
 
 #include "cursor.h"
 #include "flutter-pi.h"
 #include "pluginregistry.h"
 #include "util/asserts.h"
 #include "util/logging.h"
+
+#define DISPLAY_CHANNEL "bytehomedash/display"
 
 struct plugin {
     struct flutterpi *flutterpi;
@@ -381,6 +384,38 @@ static void on_receive_mouse_cursor(ASSERTED void *userdata, const FlutterPlatfo
     }
 }
 
+static void on_receive_display(void *userdata, const FlutterPlatformMessage *message) {
+    struct platch_obj object;
+    struct plugin *plugin;
+    int ok;
+
+    ASSUME(userdata);
+    ASSUME(message);
+    plugin = userdata;
+
+    ok = platch_decode(message->message, message->message_size, kJSONMethodCall, &object);
+    if (ok != 0) {
+        platch_respond_error_json(message->response_handle, "malformed-message", "The platform channel message was malformed.", NULL);
+        return;
+    }
+
+    /*
+     *  setSignal(bool on)
+     *      Cuts the signal to the display, or brings it back.
+     */
+    if (streq(object.method, "setSignal") && JSONVALUE_IS_BOOL(object.json_arg)) {
+        ok = flutterpi_set_display_power(plugin->flutterpi, JSONVALUE_AS_BOOL(object.json_arg));
+        if (ok == 0) {
+            platch_respond_success_json(message->response_handle, NULL);
+        } else {
+            platch_respond_error_json(message->response_handle, "display-error", strerror(ok), NULL);
+        }
+    } else {
+        platch_respond_not_implemented(message->response_handle);
+    }
+    platch_free_obj(&object);
+}
+
 enum plugin_init_result services_init(struct flutterpi *flutterpi, void **userdata_out) {
     struct plugin_registry *registry;
     struct plugin *plugin;
@@ -439,9 +474,18 @@ enum plugin_init_result services_init(struct flutterpi *flutterpi, void **userda
         goto fail_remove_platform_views_receiver;
     }
 
+    ok = plugin_registry_set_receiver_v2_locked(registry, DISPLAY_CHANNEL, on_receive_display, plugin);
+    if (ok != 0) {
+        LOG_ERROR("Could not set \"" DISPLAY_CHANNEL "\" receiver. plugin_registry_set_receiver_v2_locked: %s\n", strerror(ok));
+        goto fail_remove_mousecursor_receiver;
+    }
+
     *userdata_out = plugin;
 
     return 0;
+
+fail_remove_mousecursor_receiver:
+    plugin_registry_remove_receiver_v2_locked(registry, FLUTTER_MOUSECURSOR_CHANNEL);
 
 fail_remove_platform_views_receiver:
     plugin_registry_remove_receiver_v2_locked(registry, FLUTTER_PLATFORM_VIEWS_CHANNEL);
@@ -481,6 +525,7 @@ void services_deinit(struct flutterpi *flutterpi, void *userdata) {
     plugin_registry_remove_receiver_v2_locked(registry, FLUTTER_ACCESSIBILITY_CHANNEL);
     plugin_registry_remove_receiver_v2_locked(registry, FLUTTER_PLATFORM_VIEWS_CHANNEL);
     plugin_registry_remove_receiver_v2_locked(registry, FLUTTER_MOUSECURSOR_CHANNEL);
+    plugin_registry_remove_receiver_v2_locked(registry, DISPLAY_CHANNEL);
     free(plugin);
 }
 

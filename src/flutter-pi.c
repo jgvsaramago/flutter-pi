@@ -1048,6 +1048,10 @@ void flutterpi_set_pointer_kind(struct flutterpi *flutterpi, enum pointer_kind k
     return compositor_set_cursor(flutterpi->compositor, false, false, true, kind, false, VEC2F(0, 0));
 }
 
+int flutterpi_set_display_power(struct flutterpi *flutterpi, bool on) {
+    return flutterpi->drmdev == NULL ? ENODEV : drmdev_set_display_power(flutterpi->drmdev, on);
+}
+
 void flutterpi_trace_event_instant(struct flutterpi *flutterpi, const char *name) {
     flutterpi->flutter.procs.TraceEventInstant(name);
 }

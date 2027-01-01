@@ -196,6 +196,9 @@ struct gl_renderer *flutterpi_get_gl_renderer(struct flutterpi *flutterpi);
 
 void flutterpi_set_pointer_kind(struct flutterpi *flutterpi, enum pointer_kind kind);
 
+/// Cuts the signal to the display (false) or brings it back. 0 or an errno.
+int flutterpi_set_display_power(struct flutterpi *flutterpi, bool on);
+
 void flutterpi_trace_event_instant(struct flutterpi *flutterpi, const char *name);
 
 void flutterpi_trace_event_begin(struct flutterpi *flutterpi, const char *name);
